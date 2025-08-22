@@ -1,0 +1,359 @@
+<!--
+Second Life Movie Night – Synchronized Streaming Starter Kit
+Single‑file client for MOAP (Media On A Prim) + Socket.IO sync
+Place this file on any static host (Netlify/Vercel/S3/etc.).
+Use with the included server.js (Socket.IO) on a small Node host.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SL Movie Night – Room Sync Player</title>
+  <style>
+    :root { --bg:#0b0f14; --card:#111827; --muted:#94a3b8; --text:#e5e7eb; --accent:#8b5cf6; }
+    *{box-sizing:border-box} body{margin:0;background:linear-gradient(180deg,#0b0f14, #0e1320);color:var(--text);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,"Helvetica Neue",Arial}
+    .wrap{max-width:980px;margin:24px auto;padding:16px}
+    .app{background:var(--card);border:1px solid #1f2937;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.35);overflow:hidden}
+    header{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #1f2937}
+    h1{font-size:16px;margin:0;font-weight:600}
+    .badge{font-size:12px;color:#cbd5e1}
+    .row{display:flex;gap:10px;flex-wrap:wrap}
+    .controls{padding:12px 16px;border-top:1px solid #1f2937;display:grid;gap:10px}
+    label{font-size:12px;color:var(--muted)}
+    input,button,select{background:#0f172a;color:var(--text);border:1px solid #273244;border-radius:10px;padding:10px 12px}
+    button{cursor:pointer;font-weight:600}
+    button.primary{background:var(--accent);border-color:transparent;color:white}
+    button.ghost{background:transparent}
+    button:disabled{opacity:.5;cursor:not-allowed}
+    .status{display:flex;gap:12px;align-items:center;color:#a5b4fc}
+    .grid{display:grid;grid-template-columns:1fr;gap:12px}
+    .video-wrap{position:relative;background:#000}
+    video{width:100%;height:56.25vw;max-height:60vh;background:#000;display:block}
+    .tiny{font-size:11px;color:#8ea0b8}
+    .pill{padding:6px 10px;border-radius:999px;background:#0f172a;border:1px solid #273244}
+    .muted{color:var(--muted)}
+    .spacer{flex:1}
+    details{background:#0b1220;border-top:1px solid #192235;padding:10px 14px}
+    summary{cursor:pointer;color:#c7d2fe}
+    code{background:#0b1220;border:1px solid #1b2440;border-radius:8px;padding:2px 6px}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="app">
+      <header>
+        <h1>🎬 SL Movie Night <span class="badge">synchronized player</span></h1>
+        <div class="status">
+          <span id="role" class="pill">viewer</span>
+          <span class="pill" id="room-pill">room: —</span>
+          <span id="sync" class="tiny">disconnected</span>
+        </div>
+      </header>
+
+      <div class="video-wrap">
+        <video id="video" playsinline></video>
+      </div>
+
+      <div class="controls">
+        <div class="grid">
+          <div class="row">
+            <label class="pill">Room</label>
+            <input id="room" placeholder="e.g. dreamlight-1" />
+            <button id="join" class="primary">Join Room</button>
+            <span class="spacer"></span>
+            <button id="toggleHost" class="ghost" title="Hosts control playback for everyone">Become Host</button>
+          </div>
+
+          <div class="row">
+            <label class="pill">Stream URL</label>
+            <input id="url" placeholder="https://… (MP4 / HLS .m3u8 / YouTube)" />
+            <button id="load" class="primary">Load</button>
+            <button id="yt" class="ghost" title="Load a YouTube link">YouTube</button>
+          </div>
+
+          <div class="row">
+            <button id="play">Play</button>
+            <button id="pause">Pause</button>
+            <button id="rewind">-10s</button>
+            <button id="ff">+10s</button>
+            <label class="pill">Speed</label>
+            <select id="rate">
+              <option value="0.75">0.75×</option>
+              <option value="1" selected>1×</option>
+              <option value="1.25">1.25×</option>
+              <option value="1.5">1.5×</option>
+            </select>
+            <span class="spacer"></span>
+            <span class="muted tiny">Tip: only the host's actions broadcast</span>
+          </div>
+        </div>
+      </div>
+
+      <details>
+        <summary>⚙️ How to use in Second Life (MOAP)</summary>
+        <ol>
+          <li>Host this page. Copy the final URL.</li>
+          <li>In SL, edit a prim → <em>Texture</em> tab → <em>Media</em> (or <em>Build → Media</em>), paste the URL into the prim's media URL field and set <strong>Auto Scale</strong>.</li>
+          <li>Set interaction to <em>Anyone</em> or <em>Group</em> as you prefer. Everyone in the parcel will see the same page.</li>
+          <li>Enter a <code>Room</code> name with your guests and click <strong>Join Room</strong>.</li>
+          <li>Click <strong>Become Host</strong>, paste a legal stream URL, click <strong>Load</strong>, then use the controls.</li>
+        </ol>
+      </details>
+
+      <details>
+        <summary>📜 Legal / content notes</summary>
+        <p class="tiny">Only stream content you have rights to share. For HLS (<code>.m3u8</code>) or MP4, ensure CORS allows embedding. Some providers (e.g., Netflix, Prime, Disney+) cannot be embedded; attempting to do so will fail. YouTube embeds are allowed for most public videos but may show ads/muted autoplay limitations.</p>
+      </details>
+    </div>
+  </div>
+
+  <!-- Libraries -->
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js" integrity="sha384-uC5yNwzwgHcA5o8rFnpqJShFU2exb1+RzjN1bP2T2pW9W+9q3K4T67QhJ1gQfF1V" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
+
+  <!-- Optional: YouTube IFrame API loader will be inserted when needed -->
+
+  <script>
+  (function(){
+    const $ = sel => document.querySelector(sel);
+    const els = {
+      video: $('#video'), room: $('#room'), join: $('#join'), url: $('#url'), load: $('#load'),
+      play: $('#play'), pause: $('#pause'), ff: $('#ff'), rewind: $('#rewind'), rate: $('#rate'),
+      toggleHost: $('#toggleHost'), role: $('#role'), sync: $('#sync'), yt: $('#yt'), roomPill: $('#room-pill')
+    };
+
+    // —— Socket ——
+    const IO_URL = (location.origin.startsWith('http')) ? location.origin : undefined; // same origin by default
+    const socket = io(IO_URL, { transports: ['websocket'], autoConnect: false });
+    let roomId = null; let isHost = false; let lastState = null; let hls = null; let ytPlayer = null; let usingYouTube = false;
+
+    function ms(){ return Date.now(); }
+
+    function desiredTimeFrom(state){
+      if(!state) return 0;
+      if(state.paused) return state.currentTime;
+      const elapsed = (ms() - state.updatedAt) / 1000;
+      return Math.max(0, state.currentTime + elapsed);
+    }
+
+    function setRoleUI(){
+      els.role.textContent = isHost ? 'host' : 'viewer';
+      els.toggleHost.textContent = isHost ? 'Release Host' : 'Become Host';
+    }
+
+    function setRoomUI(){ els.roomPill.textContent = 'room: ' + (roomId || '—'); }
+
+    // —— Media loading ——
+    function loadMedia(url){
+      usingYouTube = false;
+      if(ytPlayer){ ytPlayer.destroy(); ytPlayer = null; }
+      els.video.style.display = 'block';
+
+      if (Hls.isSupported() && /\.m3u8($|\?)/.test(url)){
+        if(hls){ hls.destroy(); hls = null; }
+        hls = new Hls({ maxBufferLength: 30 });
+        hls.loadSource(url);
+        hls.attachMedia(els.video);
+        hls.on(Hls.Events.ERROR, (_, data)=>{
+          console.warn('HLS error', data);
+        });
+      } else if (/^https?:.*\.(mp4|webm)(\?.*)?$/i.test(url)){
+        if(hls){ hls.destroy(); hls = null; }
+        els.video.src = url;
+      } else if (/^https?:\/\/.+youtube\.com|youtu\.be/.test(url)){
+        loadYouTube(url);
+      } else {
+        alert('Unsupported URL. Use MP4, WebM, HLS (.m3u8) or YouTube.');
+      }
+    }
+
+    function loadYouTube(url){
+      usingYouTube = true;
+      els.video.style.display = 'none';
+      if(!document.getElementById('yt-api')){
+        const tag = document.createElement('script');
+        tag.id = 'yt-api';
+        tag.src = 'https://www.youtube.com/iframe_api';
+        document.head.appendChild(tag);
+      }
+      window.onYouTubeIframeAPIReady = () => createYT(url);
+      if(window.YT && window.YT.Player){ createYT(url); }
+    }
+
+    function parseYTId(url){
+      const m = url.match(/[?&]v=([^&]+)/) || url.match(/youtu\.be\/([^?]+)/);
+      return m ? m[1] : null;
+    }
+
+    function createYT(url){
+      const id = parseYTId(url);
+      if(!id) return alert('Could not read YouTube ID');
+      const div = document.createElement('div');
+      div.id = 'yt-player';
+      div.style.width = '100%'; div.style.height = getComputedStyle(els.video).height;
+      els.video.parentNode.insertBefore(div, els.video);
+      ytPlayer = new YT.Player('yt-player', {
+        videoId: id,
+        playerVars: { modestbranding: 1, rel: 0, playsinline: 1 },
+        events: { onReady: onYTReady, onStateChange: onYTState }
+      });
+    }
+
+    function onYTReady(){ if(isHost) ytPlayer.playVideo(); syncFromLastState(); }
+    function onYTState(){ if(!isHost) return; // Host forwards state
+      const s = ytPlayer.getPlayerState();
+      if(s === 1){ broadcast('play', { t: ytPlayer.getCurrentTime() }); }
+      if(s === 2){ broadcast('pause', { t: ytPlayer.getCurrentTime() }); }
+    }
+
+    function currentTime(){ return usingYouTube ? (ytPlayer ? ytPlayer.getCurrentTime() : 0) : els.video.currentTime; }
+    function setTime(t){ if(usingYouTube){ if(ytPlayer) ytPlayer.seekTo(t, true); } else { els.video.currentTime = t; } }
+    function play(){ if(usingYouTube){ ytPlayer && ytPlayer.playVideo(); } else { els.video.play(); } }
+    function pause(){ if(usingYouTube){ ytPlayer && ytPlayer.pauseVideo(); } else { els.video.pause(); } }
+
+    // —— Sync logic ——
+    function applyState(state){
+      if(!state) return;
+      if(state.url && state.url !== getLoadedUrl()){
+        setLoadedUrl(state.url);
+        loadMedia(state.url);
+      }
+      const want = desiredTimeFrom(state);
+      const have = currentTime();
+      if(Math.abs(have - want) > 0.6) setTime(want);
+      if(state.paused){ pause(); } else { play(); }
+      if(state.rate){ (usingYouTube ? ytPlayer?.setPlaybackRate(state.rate) : (els.video.playbackRate = state.rate)); }
+      lastState = state;
+    }
+
+    function getLoadedUrl(){ return sessionStorage.getItem('loadedUrl') || ''; }
+    function setLoadedUrl(u){ sessionStorage.setItem('loadedUrl', u); }
+
+    function syncFromLastState(){ if(lastState) applyState(lastState); }
+
+    function broadcast(type, payload){ if(!isHost || !roomId) return; socket.emit('cmd', { roomId, type, ...payload }); }
+
+    // —— DOM events ——
+    els.join.onclick = () => { roomId = (els.room.value || '').trim(); if(!roomId){ alert('Enter a room name'); return; } if(!socket.connected) socket.connect(); socket.emit('join', { roomId }); els.sync.textContent = 'joining…'; setRoomUI(); };
+    els.toggleHost.onclick = () => { isHost = !isHost; setRoleUI(); if(isHost && lastState) applyState(lastState); };
+    els.load.onclick = () => { if(!isHost) return alert('Only host can load'); const u = els.url.value.trim(); if(!u) return; setLoadedUrl(u); loadMedia(u); broadcast('load', { url: u }); };
+    els.play.onclick = () => broadcast('play', { t: currentTime() });
+    els.pause.onclick = () => broadcast('pause', { t: currentTime() });
+    els.ff.onclick = () => broadcast('seek', { t: currentTime() + 10 });
+    els.rewind.onclick = () => broadcast('seek', { t: Math.max(0, currentTime() - 10) });
+    els.rate.onchange = () => broadcast('rate', { rate: parseFloat(els.rate.value), t: currentTime() });
+    els.yt.onclick = () => { els.url.value = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'; };
+
+    // Local follow-on updates for host (edge cases)
+    els.video.addEventListener('play', ()=> isHost && broadcast('play', { t: currentTime() }));
+    els.video.addEventListener('pause', ()=> isHost && broadcast('pause', { t: currentTime() }));
+
+    // —— Socket wiring ——
+    socket.on('connect', ()=> { els.sync.textContent = 'connected'; setRoomUI(); socket.emit('join', { roomId }); });
+    socket.on('disconnect', ()=> els.sync.textContent = 'disconnected');
+
+    socket.on('state', (state)=>{ lastState = state; applyState(state); });
+
+    // Keep gentle resync
+    setInterval(()=>{ if(!isHost && lastState) applyState(lastState); }, 3000);
+  })();
+  </script>
+</body>
+</html>
+
+<!-- ==============================
+  server.js (Node + Socket.IO)
+  Place in a separate file on your Node host. Run: npm i express socket.io && node server.js
+================================== -->
+<script type="text/plain" id="server.js">
+/**
+ * Simple sync server for SL Movie Night
+ */
+const express = require('express');
+const http = require('http');
+const { Server } = require('socket.io');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, { cors: { origin: '*' } });
+
+// Serve static client if you also deploy it here (optional)
+app.use(express.static('public'));
+
+// roomId -> state
+const rooms = new Map();
+
+function now(){ return Date.now(); }
+
+function getDefaultState(){ return { url: '', paused: true, currentTime: 0, rate: 1, updatedAt: now() }; }
+
+io.on('connection', (socket)=>{
+  socket.on('join', ({ roomId })=>{
+    if(!roomId) return;
+    socket.join(roomId);
+    if(!rooms.has(roomId)) rooms.set(roomId, getDefaultState());
+    socket.emit('state', rooms.get(roomId));
+  });
+
+  socket.on('cmd', (msg)=>{
+    const { roomId, type } = msg;
+    if(!roomId || !io.sockets.adapter.rooms.get(roomId)) return;
+    const state = rooms.get(roomId) || getDefaultState();
+
+    if(type === 'load'){
+      state.url = msg.url || state.url;
+      state.currentTime = 0; state.paused = true; state.updatedAt = now();
+    }
+    if(type === 'play'){
+      state.paused = false; state.currentTime = msg.t || state.currentTime; state.updatedAt = now();
+    }
+    if(type === 'pause'){
+      state.paused = true; state.currentTime = msg.t || state.currentTime; state.updatedAt = now();
+    }
+    if(type === 'seek'){
+      state.currentTime = Math.max(0, msg.t || 0); state.updatedAt = now();
+    }
+    if(type === 'rate'){
+      state.rate = msg.rate || 1; state.currentTime = msg.t || state.currentTime; state.updatedAt = now();
+    }
+
+    rooms.set(roomId, state);
+    io.to(roomId).emit('state', state);
+  });
+
+  socket.on('disconnect', ()=>{});
+});
+
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, ()=> console.log('Sync server running on :' + PORT));
+</script>
+
+<!-- ==============================
+  LSL: Drop on a prim to set the media URL (MOAP)
+================================== -->
+<script type="text/plain" id="sl_moap_setter.lsl">
+// SL MOAP Media URL Setter – Click prim to set your streaming page URL
+string MEDIA_URL = "https://your-host.example.com/index.html"; // <-- change this to your hosted page
+
+integer FACE = 0; // which face to display media on
+
+list MEDIA_PARAMS = [
+    PRIM_MEDIA_CURRENT_URL, MEDIA_URL,
+    PRIM_MEDIA_HOME_URL, MEDIA_URL,
+    PRIM_MEDIA_AUTO_PLAY, TRUE,
+    PRIM_MEDIA_CONTROLS, PRIM_MEDIA_CONTROLS_MINI,
+    PRIM_MEDIA_WHITELIST, [MEDIA_URL],
+    PRIM_MEDIA_PERMS_INTERACT, PRIM_MEDIA_PERM_OWNER|PRIM_MEDIA_PERM_GROUP|PRIM_MEDIA_PERM_ANYONE,
+    PRIM_MEDIA_PERMS_CONTROL,  PRIM_MEDIA_PERM_OWNER|PRIM_MEDIA_PERM_GROUP
+];
+
+default
+{
+    touch_start(integer total_number)
+    {
+        llSetPrimMediaParams(FACE, MEDIA_PARAMS);
+        llOwnerSay("Media URL applied to face " + (string)FACE + ".");
+    }
+}
+</script>
